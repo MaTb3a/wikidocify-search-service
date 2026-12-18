@@ -1,141 +1,45 @@
-# WikiDocify Microservices Platform
+# Running WikiDocify locally
 
-A modern, production-ready document management and search platform built with Go, PostgreSQL, Kafka, and Elasticsearch.  
-This project demonstrates best practices for microservices architecture, event-driven data sync, and scalable search.
-
----
-
-## Table of Contents
-
-- [Project Overview](#project-overview)
-- [Architecture](#architecture)
-- [Microservices](#microservices)
-- [Features](#features)
-- [Tech Stack](#tech-stack)
-- [Getting Started](#getting-started)
-  - [Prerequisites](#prerequisites)
-  - [Environment Variables](#environment-variables)
-  - [Running with Docker Compose](#running-with-docker-compose)
-  - [Development Workflow](#development-workflow)
-- [API Reference](#api-reference)
-  - [File Upload Service](#file-upload-service-api)
-  - [Search Service](#search-service-api)
-- [Event Model](#event-model)
-- [Health Checks](#health-checks)
-- [Best Practices](#best-practices)
-- [Troubleshooting](#troubleshooting)
-- [Contributing](#contributing)
-- [License](#license)
-
----
-
-## Project Overview
-
-**WikiDocify** is a microservices-based platform for document management and full-text search.  
-It is designed for reliability, scalability, and extensibility, using event-driven architecture and modern DevOps practices.
-
-**Key goals:**
-- Decouple document storage from search/indexing.
-- Enable real-time sync between services using Kafka.
-- Provide robust REST APIs for document CRUD and search.
-- Support horizontal scaling and easy observability.
-
----
+This directory contains two Go modules and their shared [Docker Compose configuration](docker-compose.yml). Start with the [write and search walkthrough](https://github.com/MaTb3a/wikidocify-search-service#try-a-write-and-a-search) for a complete example.
 
 ## Architecture
 
-GitHub Copilot
-+---------------------+ Kafka +---------------------+ Elasticsearch +-------------------+ | File Upload Service | --------------> | Search Service | --------------------> | Elasticsearch | | (REST + DB + Kafka) | (events) | (REST + Kafka) | (indexing/search) | | +---------------------+ +---------------------+ +-------------------+ | ^ | | v | PostgreSQL | | | +-------------------<-------------------<-------------------<-------------------------+
-
-- **File Upload Service**: Handles document CRUD, persists to PostgreSQL, emits events to Kafka.
-- **Search Service**: Consumes Kafka events, syncs data to Elasticsearch, exposes search API.
-- **Kafka**: Event bus for reliable, decoupled communication.
-- **Elasticsearch**: High-performance search and analytics engine.
-- **PostgreSQL**: Source of truth for document data.
-
----
-
-## Microservices
-
-### 1. **File Upload Service**
-- RESTful API for document CRUD.
-- Stores documents in PostgreSQL.
-- Publishes document events (create/update/delete) to Kafka.
-
-### 2. **Search Service**
-- Consumes document events from Kafka.
-- Syncs and indexes documents in Elasticsearch.
-- Exposes REST API for full-text search and sync management.
-
----
-
-## Features
-
-- **Microservices architecture** with clear separation of concerns.
-- **Event-driven sync** using Kafka for real-time updates.
-- **Full-text search** with Elasticsearch.
-- **Health checks** for all services.
-- **Pagination** and filtering for large datasets.
-- **Docker Compose** for easy local development and orchestration.
-- **Kibana** and **Kafka UI** for observability and debugging.
-
----
-
-## Tech Stack
-
-- **Go** (Golang) for all backend services
-- **PostgreSQL** for document storage
-- **Kafka** for event streaming
-- **Elasticsearch** for search
-- **Docker & Docker Compose** for orchestration
-- **Gin** for REST APIs
-- **Kibana** for Elasticsearch UI
-- **Kafka UI** for Kafka management
-
----
-
-## Getting Started
-
-### Prerequisites
-
-- [Docker](https://www.docker.com/products/docker-desktop)
-- [Docker Compose](https://docs.docker.com/compose/)
-- [Go](https://golang.org/) (for local development)
-
-### Environment Variables
-
-All configuration is managed via `.env` in the project root.  
-See `.env` for all options and sensible defaults.
-
-**Example:**
-```env
-# Database
-DB_HOST=postgres
-DB_USER=doc_db_admin
-DB_PASSWORD=SecurePass889
-DB_NAME=documents_db
-DB_PORT=5432
-DB_SSLMODE=disable
-
-# Service Ports
-UPLOAD_SERVICE_PORT=8081
-SEARCH_SERVICE_PORT=8080
-
-# Kafka
-KAFKA_BROKER=kafka:9092
-KAFKA_TOPIC=document-events
-
-# Elasticsearch
-ELASTICSEARCH_URL=http://elasticsearch:9200
-ELASTICSEARCH_INDEX=wikidocify_documents
-
-# Document Service (for search service)
-DOC_SERVICE_URL=http://file-upload-service:8081
+```mermaid
+flowchart LR
+    D[Document API] -->|Stores documents| P[(PostgreSQL)]
+    D -->|Publishes changes| K[Kafka]
+    K -->|Delivers events| S[Search API]
+    S -->|Fetches current document by ID| D
+    S -->|Indexes and queries| E[(Elasticsearch)]
 ```
 
+| Service | Default address | Purpose |
+| --- | --- | --- |
+| [Document API](file-upload-service/README.md) | `localhost:8081` | Read and write JSON documents |
+| [Search API](elasticsearch-service/README.md) | `localhost:8080` | Run full-text queries and consume change events |
+| PostgreSQL | `localhost:5432` | Persist document records |
+| Elasticsearch | `localhost:9200` | Store the search index |
+| Kafka | `kafka:9092` inside Compose | Deliver document events |
+| Kibana | `localhost:5601` | Inspect Elasticsearch |
+| Kafka UI | `localhost:8090` | Inspect topics and messages |
 
-# create the topic manually
-docker exec -it wikidocify-kafka kafka-topics --create --topic document-events --bootstrap-server localhost:9092 --partitions 1 --replication-factor 1
+## Start the services
 
-Or use Kafka UI at http://localhost:8090 to create document-events.
+Run these commands from the directory containing `docker-compose.yml`. Use the default development ports for this example. The local stack exposes several ports and uses unsecured services, so use a trusted development environment and sample documents.
 
+```sh
+docker compose up -d --build file-upload-service elasticsearch-service
+docker compose ps -a
+docker compose logs kafka-init
+```
+
+Compose starts the required dependencies. The `kafka-init` job creates the `document-events` topic and exits. A successful exit is expected. To add the optional dashboards, run `docker compose up -d kibana kafka-ui`.
+
+## Trace a missing result
+
+1. Read the original record with `GET http://localhost:8081/documents/{id}`, replacing `{id}` with the returned ID.
+2. Check `docker compose logs file-upload-service` for publication errors. A successful write can still leave the search index behind.
+3. Check `docker compose logs elasticsearch-service` for consumer, document fetch or indexing errors. The search health check only covers Elasticsearch and the document API.
+4. Retry the search without the author filter. Author names use exact matching.
+
+Stop the local services with `docker compose down`. Named volumes persist across restarts.
