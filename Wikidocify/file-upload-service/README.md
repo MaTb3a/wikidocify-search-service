@@ -1,79 +1,36 @@
-# Document System
+# Document API
 
-A Go-based document management system with PostgreSQL database and Docker support.
+The document service accepts JSON over HTTP, persists documents in PostgreSQL and publishes change events to Kafka. The [local stack guide](https://github.com/MaTb3a/wikidocify-search-service/tree/main/Wikidocify) covers Docker Compose and service dependencies.
 
-## Features
+## Create and read a document
 
-- Document upload and management
-- PostgreSQL database integration
-- Docker containerization
-- RESTful API endpoints
+```sh
+curl -fsS http://localhost:8081/documents \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Route planning","content":"Compare two paths through a city.","author":"demo"}'
 
-## Prerequisites
-
-- Go 1.19 or higher
-- Docker and Docker Compose
-- PostgreSQL
-
-## Project Structure
-
-```
-document-system/
-├── cmd/
-│   └── server/         # Main application entry point
-├── internal/
-│   ├── config/        # Configuration files
-│   ├── handlers/      # HTTP request handlers
-│   ├── models/        # Database models
-│   └── routes/        # API route definitions
-├── docker-compose.yml # Docker configuration
-└── Makefile          # Build and run commands
+curl -fsS 'http://localhost:8081/documents?page=1&limit=5'
 ```
 
-## Quick Start
+Send `title` and `content` as strings. Both fields are required for writes. The optional `author` supports exact filtering in the search API. The service stores content as a byte slice, so the document API returns it as base64 in JSON. The search service converts it back to text for indexing.
 
-1. Clone the repository:
-```bash
-git clone https://github.com/atheeralattar/pbl-week2.git
-cd document-system
-```
+## Routes
 
-2. Start the application using Docker:
-```bash
-make docker-run
-```
+| Method | Path | Action |
+| --- | --- | --- |
+| POST | `/documents` | Create a document |
+| GET | `/documents` | List documents, starting at page 1 with a default limit of 20 |
+| GET | `/documents/:id` | Read a document |
+| PUT | `/documents/:id` | Update a document using the same body format as creation |
+| DELETE | `/documents/:id` | Delete a document |
+| GET | `/health` | Check whether the HTTP server responds |
 
-3. Check the logs to see if the application is running:
-```bash
-make docker-logs-all
-```
+The [router](internal/routes/routes.go) registers these paths. The [request handlers](internal/handlers/document_controller.go) parse the body, ID and pagination parameters.
 
-The application will be available at `http://localhost:3976`
+## From PostgreSQL to Kafka
 
-## Available Commands
+The [document model](internal/models/document.go) writes to PostgreSQL first. The [producer](internal/kafka/producer.go) uses the document ID as the Kafka message key and sends `created`, `updated` or `deleted` events. If publication fails, the service logs the error. The database write and the publish are separate operations.
 
-- `make docker-run` - Build and run the full stack
-- `make docker-logs` - View application logs
-- `make docker-down` - Stop all containers
-- `make docker-restart-app` - Restart just the application
+Compose supplies the database configuration, `UPLOAD_SERVICE_PORT`, `KAFKA_BROKER` and `KAFKA_TOPIC`. From the directory containing the Compose file, run `docker compose logs file-upload-service` to inspect writes and events. For the Go toolchain version, see [go.mod](go.mod).
 
-## API Endpoints
-
-- `POST /documents` - Upload a new document (title, content, author)
-- `GET /documents` - List all documents
-- `GET /documents/:id` - Get a specific document
-- `PUT /documents/:id` - Update a document
-- `DELETE /documents/:id` - Delete a document
-
-## Development
-
-To run the application in development mode:
-
-```bash
-make dev
-```
-
-For more commands, see the Makefile or run:
-```bash
-make help
-```
+The earlier setup guide referenced [pbl-week2](https://github.com/atheeralattar/pbl-week2). The commands here refer to the services in this repository.
