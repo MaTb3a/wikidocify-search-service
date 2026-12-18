@@ -1,178 +1,38 @@
-# WikiDocify Search Service
+# Search API
 
-A high-performance microservice for searching documents in the WikiDocify project, powered by Elasticsearch and Kafka.  
-This service keeps the search index in sync with your main Document Service and provides a RESTful API for fast, full-text search.
+This Go service consumes Kafka events and indexes documents in Elasticsearch. The HTTP API supports full-text queries, field selection, author filtering and pagination.
 
----
+Use the [local stack guide](https://github.com/MaTb3a/wikidocify-search-service/tree/main/Wikidocify) to start the dependencies and both services. The [example document](https://github.com/MaTb3a/wikidocify-search-service#try-a-write-and-a-search) uses the title “Route planning” and the author `demo`.
 
-## Features
+## Search documents
 
-- **Full-Text Search**: Search documents by title and content.
-- **Elasticsearch Integration**: Optimized indexing and querying.
-- **Kafka Sync**: Real-time updates from the Document Service via Kafka.
-- **RESTful API**: Clean endpoints for search and sync management.
-- **Health Checks**: Built-in health endpoints for monitoring.
-- **Docker Support**: Easy deployment with Docker Compose.
-- **Kibana UI**: Visualize and debug your Elasticsearch data.
-
----
-
-## Prerequisites
-
-- [Docker](https://www.docker.com/products/docker-desktop) and [Docker Compose](https://docs.docker.com/compose/)
-- [Go](https://golang.org/) (for local development)
-- The Document Service running and accessible (see `DOC_SERVICE_URL`)
-
----
-
-## Getting Started
-
-### 1. Clone the Repository
-
-```bash
-git clone <repository-url>
-cd wikidocify-search-service
+```sh
+curl -fsSG http://localhost:8080/api/v1/search \
+  --data-urlencode 'query=route' \
+  --data-urlencode 'type=title' \
+  --data-urlencode 'author=demo' \
+  --data-urlencode 'limit=10' \
+  --data-urlencode 'offset=0'
 ```
 
-### 2. Configure Environment
+| Parameter | Meaning |
+| --- | --- |
+| `query` | Required search text |
+| `type` | Choose `title` or `content`, or omit for both fields with a title boost of 2 |
+| `author` | Optional exact match on the author keyword |
+| `limit` | Page size, default 10 |
+| `offset` | Number of results to skip, default 0 |
 
-Copy the example environment file and edit as needed:
+See the [request and response types](internal/models/document.go), [registered routes](internal/routes/routes.go) and [Elasticsearch query](internal/elastic/client.go).
 
-```bash
-cp .env.example .env
-```
+## Keep the index current
 
-Edit `.env` with your settings:
+- The [Kafka consumer](internal/kafka/consumer.go) reads a document ID from each event. For creates and updates, it fetches the latest record from the [document API client](internal/services/doc_service.go). For deletes, it removes the corresponding Elasticsearch entry.
+- The [sync loop](internal/services/search_sercie.go) reads existing documents in pages and indexes them by ID. With the default settings, it runs at startup and every five minutes. It can recover missed writes, but it does not remove entries for records missing from the source.
+- The [server](cmd/server/main.go) starts these background tasks. The public routes expose search, service information and health checks. Synchronization runs internally.
 
-```env
-# Document Service URL (should be accessible from the search-service container)
-DOC_SERVICE_URL=http://host.docker.internal:8081
+## Configuration and diagnostics
 
-# Elasticsearch URL
-ELASTICSEARCH_URL=http://elasticsearch:9200
+The [configuration loader](internal/config/config.go) reads `PORT`, `DOC_SERVICE_URL`, `ELASTICSEARCH_URL`, `ELASTICSEARCH_INDEX`, `ENABLE_SYNC`, `SYNC_INTERVAL` and `SYNC_BATCH_SIZE`. The consumer reads `KAFKA_BROKER`, `KAFKA_TOPIC` and `KAFKA_GROUP_ID`.
 
-# Kafka Broker URL
-KAFKA_BROKER=kafka:9092
-
-# Elasticsearch index name
-ELASTICSEARCH_INDEX=wikidocify_documents
-
-# Enable automatic synchronization on startup
-ENABLE_SYNC=true
-```
-
-### 3. Build and Run with Docker Compose
-
-This will start **Elasticsearch**, **Kibana**, **Kafka**, **Zookeeper**, and the **Search Service**.
-
-```bash
-docker compose up --build
-```
-
-- **Elasticsearch**: [http://localhost:9200](http://localhost:9200)
-- **Kibana**: [http://localhost:5601](http://localhost:5601)
-- **Search Service API**: [http://localhost:8080](http://localhost:8080)
-
-> **Note:** The Document Service must be running and accessible at the URL specified in `DOC_SERVICE_URL`.
-
-### 4. Check Logs
-
-```bash
-docker compose logs -f search-service
-```
-
-### 5. Run Locally (for Development)
-
-Start only Elasticsearch (and optionally Kafka/Zookeeper) with Docker Compose:
-
-```bash
-docker compose up -d elasticsearch kafka zookeeper
-```
-
-Then run the service locally:
-
-```bash
-go mod tidy
-go run ./cmd/server
-```
-
----
-
-## API Endpoints
-
-### Search Documents
-
-- **Search in both title and content**
-  ```
-  GET /api/v1/search?query=your-search-term
-  ```
-- **Search only in titles**
-  ```
-  GET /api/v1/search?query=your-search-term&type=title
-  ```
-- **Search only in content**
-  ```
-  GET /api/v1/search?query=your-search-term&type=content
-  ```
-- **Paginated search**
-  ```
-  GET /api/v1/search?query=your-search-term&limit=20&offset=10
-  ```
-- **Filter by author**
-  ```
-  GET /api/v1/search?query=your-search-term&author=john-doe
-  ```
-
-### Sync Management
-
-- **Trigger full sync (sync all documents from Document Service)**
-  ```
-  POST /api/v1/sync/full
-  ```
-- **Sync specific document**
-  ```
-  POST /api/v1/sync/document/{id}
-  ```
-- **Delete document from search index**
-  ```
-  DELETE /api/v1/sync/document/{id}
-  ```
-- **Check sync status**
-  ```
-  GET /api/v1/sync/status
-  ```
-
-### Health Check
-
-- **Check service health**
-  ```
-  GET /health
-  ```
-
----
-
-## How It Works
-
-1. **Document Service** emits document changes to Kafka.
-2. **Search Service** consumes these events, updating the Elasticsearch index in real time.
-3. **Search Service** exposes a REST API for searching and managing the index.
-4. **Kibana** provides a UI for exploring and debugging Elasticsearch data.
-
----
-
-## Troubleshooting
-
-- **Elasticsearch or Kibana not available?**
-  - Check Docker Compose logs: `docker compose logs elasticsearch kibana`
-- **Search Service can't reach Document Service?**
-  - Make sure `DOC_SERVICE_URL` is correct and accessible from inside the container.
-- **Kafka errors?**
-  - Ensure both Kafka and Zookeeper are running and healthy.
-
----
-
-## Best Practices
-
-- Use environment variables for all configuration.
-- Keep your `.env` file out of version control.
-- Monitor health endpoints for production readiness.
+Use `curl -fsS http://localhost:8080/health` to check Elasticsearch and the document API. Inspect the consumer logs separately for Kafka connectivity. For local development outside Compose, see the Go version in [go.mod](go.mod) and supply addresses reachable from your process.
